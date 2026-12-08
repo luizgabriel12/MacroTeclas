@@ -25,8 +25,10 @@ namespace MacroTeclas
                 try
                 {
                     string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MacroTeclas");
-                    Application.Run(new MacroForm(new MacroStore(Path.Combine(folder, "macros-v7.json"), Path.Combine(folder, "macros-v6.json"),
-                        Path.Combine(folder, "macros-v3.json"), Path.Combine(folder, "macros-v2.json"), Path.Combine(folder, "macros.json"))));
+                    var store = new MacroStore(Path.Combine(folder, "macros-v8.json"),
+                        Path.Combine(folder, "macros-v7.json"), Path.Combine(folder, "macros-v6.json"),
+                        Path.Combine(folder, "macros-v3.json"), Path.Combine(folder, "macros-v2.json"), Path.Combine(folder, "macros.json"));
+                    Application.Run(new MacroForm(store));
                 }
                 finally
                 {

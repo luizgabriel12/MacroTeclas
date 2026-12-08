@@ -18,6 +18,7 @@ namespace MacroTeclas
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                TestSaveAndReassignShortcut(args[0]);
                 TestStorageAndEditor(args[0]);
                 TestOverlappingCadences();
                 TestRepeatedTapsDuringWait();
@@ -28,6 +29,66 @@ namespace MacroTeclas
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+
+        private static void TestSaveAndReassignShortcut(string folder)
+        {
+            string path = Path.Combine(folder, "editor", "macros.json");
+            var store = new MacroStore(path);
+            var mouse = new KeyStroke { MouseButton = 1 };
+            using (var form = new MacroForm(store))
+            {
+                var name = (TextBox)form.Controls.Find("MacroName", true).Single();
+                var grid = (DataGridView)form.Controls.Find("MacroSteps", true).Single();
+                Invoke(form, "NewMacro");
+                name.Text = "Primeira macro";
+                CaptureInEditor(form, new KeyStroke { VirtualKey = (int)Keys.D1 }, false);
+                Assert((bool)Invoke(form, "SaveEditor"), "A new macro with a name and a key can be saved before binding its shortcut");
+                Assert(store.Load().Single().Shortcut == null && store.Load().Single().Steps.Count == 1, "The new row reaches persistent storage");
+
+                grid.CurrentCell = grid.Rows[0].Cells[1];
+                Assert(grid.BeginEdit(true), "Start typing in the interval cell");
+                ((TextBox)grid.EditingControl).Text = "215";
+                var status = (Label)form.Controls.Find("MacroStatus", true).Single();
+                Assert(status.Text.StartsWith("Alterações pendentes"), "Typing clears the previous save confirmation");
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Assert(!(bool)Invoke(form, "SaveEditor"), "A failed write does not confirm the save");
+                    Assert(status.Text.StartsWith("Não foi possível salvar") && store.Load().Single().Steps[0].DelayMs == 100,
+                        "A failed write keeps the previous saved value and shows an error");
+                }
+                Assert((bool)Invoke(form, "SaveEditor"), "Retry saves the edit without pressing Enter in the grid");
+                Assert(store.Load().Single().Steps[0].DelayMs == 215, "The edit persists without pressing Enter first");
+
+                CaptureInEditor(form, mouse, true);
+                Assert((bool)Invoke(form, "SaveEditor"), "Bind a side button to the first macro");
+                grid.Rows[0].Cells[1].Value = "325";
+                Invoke(form, "RemoveShortcut");
+                var unbound = store.Load().Single();
+                Assert(unbound.Shortcut == null && unbound.Steps[0].DelayMs == 215, "Removing the shortcut saves that change without saving in-progress edits");
+                Assert((string)grid.Rows[0].Cells[1].Value == "325", "Removing the shortcut preserves the current draft");
+                Assert((bool)Invoke(form, "SaveEditor"), "Save remaining edits on the unbound macro");
+
+                Invoke(form, "NewMacro");
+                name.Text = "Segunda macro";
+                CaptureInEditor(form, new KeyStroke { VirtualKey = (int)Keys.D2 }, false);
+                CaptureInEditor(form, mouse, true);
+                Assert((bool)Invoke(form, "SaveEditor"), "The new macro can take over the removed shortcut");
+            }
+
+            var reopened = new MacroStore(path).Load();
+            Assert(reopened.Count == 2 && reopened[0].Shortcut == null && reopened[0].Steps[0].DelayMs == 325,
+                "The edited first macro stays saved and unbound after reopening");
+            Assert(reopened[1].Shortcut.MouseButton == 1 && reopened[1].Steps[0].Key.VirtualKey == (int)Keys.D2,
+                "The second macro owns the reassigned shortcut after reopening");
+            Console.WriteLine("PASS: new macro without a shortcut, save from an open cell, remove and reassign a shortcut, and reopen.");
+        }
+
+        private static void CaptureInEditor(MacroForm form, KeyStroke key, bool forShortcut)
+        {
+            var request = new KeyCapture(_ => { }, true);
+            typeof(MacroForm).GetField("capture", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(form, request);
+            Invoke(form, "AcceptKey", request, key, forShortcut);
         }
 
         private static void TestStorageAndEditor(string folder)

@@ -33,6 +33,7 @@ namespace MacroTeclas
         private readonly Label shortcutLabel = new Label();
         private readonly Label status = new Label();
         private readonly Button bindButton;
+        private readonly Button removeShortcutButton;
         private readonly Button addButton;
         private readonly Button upButton;
         private readonly Button downButton;
@@ -65,6 +66,7 @@ namespace MacroTeclas
             MinimumSize = new Size(796, 476);
 
             bindButton = Button("Associar tecla", () => BeginCapture(true), 142);
+            removeShortcutButton = Button("Remover atalho", RemoveShortcut, 136);
             addButton = Button("Adicionar tecla", () => BeginCapture(false), 142);
             upButton = Button("Subir", () => MoveStep(-1), 68);
             downButton = Button("Descer", () => MoveStep(1), 73);
@@ -76,6 +78,7 @@ namespace MacroTeclas
             nameBox.TextChanged += delegate { MarkEdited(); };
             repeatBox.CheckedChanged += delegate { MarkEdited(); };
             steps.CellValueChanged += delegate { MarkEdited(); };
+            steps.CurrentCellDirtyStateChanged += delegate { if (steps.IsCurrentCellDirty) MarkEdited(); };
             steps.SelectionChanged += delegate { UpdateStepButtons(); };
             list.SelectedIndexChanged += delegate { SelectMacro(); };
             playback.Changed += RefreshStates;
@@ -216,13 +219,16 @@ namespace MacroTeclas
             repeatBox.Text = "Repetir sequência";
             repeatBox.Name = "RepeatMacro";
             repeatBox.Width = 154;
-            repeatBox.Height = 33;
-            repeatBox.Margin = new Padding(8, 0, 0, 0);
-            panel.Controls.Add(Row(bindButton, shortcutLabel, repeatBox), 0, 2);
+            repeatBox.Dock = DockStyle.Right;
+            panel.Controls.Add(Row(bindButton, shortcutLabel, removeShortcutButton), 0, 2);
 
             var stepLabel = Label("Teclas da macro");
             stepLabel.Font = new Font(Font, FontStyle.Bold);
-            panel.Controls.Add(stepLabel, 0, 3);
+            stepLabel.Dock = DockStyle.Left;
+            var stepHeader = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            stepHeader.Controls.Add(stepLabel);
+            stepHeader.Controls.Add(repeatBox);
+            panel.Controls.Add(stepHeader, 0, 3);
             panel.Controls.Add(Row(addButton, upButton, downButton, removeButton), 0, 4);
 
             steps.Name = "MacroSteps";
@@ -338,8 +344,7 @@ namespace MacroTeclas
             editingId = id;
             nameBox.Text = macro == null ? "" : macro.Name;
             repeatBox.Checked = macro != null && macro.Repeat;
-            shortcut = macro == null ? null : macro.Shortcut;
-            shortcutLabel.Text = NativeKeyboard.DisplayName(shortcut);
+            SetEditorShortcut(macro == null ? null : macro.Shortcut);
             steps.Rows.Clear();
             if (macro != null)
             {
@@ -404,7 +409,7 @@ namespace MacroTeclas
 
         private bool ConfirmChange()
         {
-            steps.EndEdit();
+            if (!CommitStepEdit()) return false;
             if (!dirty) return true;
             var answer = MessageBox.Show(this, "Salvar as alterações da macro?", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (answer == DialogResult.Yes) return SaveEditor();
@@ -413,9 +418,8 @@ namespace MacroTeclas
 
         private bool SaveEditor()
         {
-            CancelCapture(false);
-            steps.EndEdit();
-            if (!dirty && editingId.HasValue) return true;
+            if (capture != null) return ShowError("Pressione uma tecla para concluir a captura ou clique em Cancelar captura.");
+            if (!CommitStepEdit()) return false;
 
             string name = nameBox.Text.Trim();
             if (name.Length == 0)
@@ -424,8 +428,7 @@ namespace MacroTeclas
                 return ShowError("Digite um nome para a macro.");
             }
             if (steps.Rows.Count == 0) return ShowError("Adicione pelo menos uma tecla à sequência.");
-            if (shortcut == null) return ShowError("Clique em Associar tecla para definir o atalho.");
-            if (ShortcutInUse(shortcut)) return ShowError("Essa tecla já está associada a outra macro.");
+            if (shortcut != null && ShortcutInUse(shortcut)) return ShowError("Essa tecla já está associada a outra macro.");
 
             var sequence = new List<MacroStep>();
             foreach (DataGridViewRow row in steps.Rows)
@@ -478,9 +481,13 @@ namespace MacroTeclas
             UpdateMacroActions(updated);
             RefreshMacroList();
             dirty = false;
-            ShowStatus(updated.Disabled ? "Macro salva. Clique em Habilitar macro para voltar a usar o atalho."
-                : "Macro salva. Use " + NativeKeyboard.DisplayName(shortcut) + " com a janela de destino em foco.");
+            ShowDefaultStatus("Macro salva. ");
             return true;
+        }
+
+        private bool CommitStepEdit()
+        {
+            return steps.EndEdit() || ShowError("Conclua a edição do intervalo antes de continuar.");
         }
 
         private bool ShowInvalidInterval(int row, int column, string message)
@@ -505,7 +512,8 @@ namespace MacroTeclas
 
         private void UpdateMacroActions(MacroDefinition macro)
         {
-            deleteButton.Enabled = toggleEnabledButton.Enabled = macro != null;
+            deleteButton.Enabled = macro != null;
+            toggleEnabledButton.Enabled = macro != null && macro.Shortcut != null;
             toggleEnabledButton.Text = macro != null && macro.Disabled ? "Habilitar macro" : "Desativar macro";
         }
 
@@ -516,20 +524,39 @@ namespace MacroTeclas
 
             CancelCapture(false);
             var current = macros[index];
+            if (!SaveShortcutSettings(index, current.Shortcut, !current.Disabled)) return;
+
+            ShowStatus(current.Disabled ? "Macro habilitada. Use o atalho para iniciar quando quiser."
+                : "Macro desativada. O atalho está livre para uso normal.");
+        }
+
+        private void RemoveShortcut()
+        {
+            CancelCapture(false);
+            int index = macros.FindIndex(macro => macro.Id == editingId);
+            if (index >= 0 && macros[index].Shortcut != null && !SaveShortcutSettings(index, null, macros[index].Disabled)) return;
+
+            SetEditorShortcut(null);
+            ShowStatus(dirty ? "Atalho removido. Clique em Salvar para gravar as demais alterações."
+                : "Atalho removido. A tecla ou o botão está livre para outra macro.");
+        }
+
+        private bool SaveShortcutSettings(int index, KeyStroke binding, bool disabled)
+        {
+            var current = macros[index];
             var updated = new MacroDefinition
             {
-                Id = current.Id, Name = current.Name, Shortcut = current.Shortcut, Steps = current.Steps,
-                Repeat = current.Repeat, Disabled = !current.Disabled
+                Id = current.Id, Name = current.Name, Shortcut = binding, Steps = current.Steps,
+                Repeat = current.Repeat, Disabled = disabled
             };
             var result = new List<MacroDefinition>(macros);
             result[index] = updated;
-            if (!SaveMacros(result)) return;
+            if (!SaveMacros(result)) return false;
 
-            if (updated.Disabled) playback.Reset(updated.Id);
+            playback.Reset(updated.Id);
             UpdateMacroActions(updated);
             RefreshMacroList();
-            ShowStatus(updated.Disabled ? "Macro desativada. O atalho está livre para uso normal."
-                : "Macro habilitada. Use o atalho para iniciar quando quiser.");
+            return true;
         }
 
         private void DeleteMacro()
@@ -583,8 +610,7 @@ namespace MacroTeclas
                     return;
                 }
 
-                shortcut = key;
-                shortcutLabel.Text = NativeKeyboard.DisplayName(key);
+                SetEditorShortcut(key);
                 MarkEdited();
             }
             else
@@ -604,7 +630,14 @@ namespace MacroTeclas
 
         private bool ShortcutInUse(KeyStroke key)
         {
-            return macros.Any(macro => macro.Id != editingId && macro.Shortcut.Identity == key.Identity);
+            return macros.Any(macro => macro.Id != editingId && macro.Shortcut != null && macro.Shortcut.Identity == key.Identity);
+        }
+
+        private void SetEditorShortcut(KeyStroke key)
+        {
+            shortcut = key;
+            shortcutLabel.Text = NativeKeyboard.DisplayName(key);
+            removeShortcutButton.Enabled = key != null;
         }
 
         private void CancelCapture(bool showHint)
@@ -639,7 +672,7 @@ namespace MacroTeclas
 
         private void MoveStep(int direction)
         {
-            steps.EndEdit();
+            if (!CommitStepEdit()) return;
             if (steps.CurrentRow == null) return;
             var row = steps.CurrentRow;
             int destination = row.Index + direction;
@@ -659,7 +692,7 @@ namespace MacroTeclas
 
         private void RemoveStep()
         {
-            steps.EndEdit();
+            if (!CommitStepEdit()) return;
             if (steps.CurrentRow == null) return;
             steps.Rows.RemoveAt(steps.CurrentRow.Index);
             UpdateStepButtons();
@@ -677,7 +710,7 @@ namespace MacroTeclas
         private void ToggleMacro(Guid id)
         {
             var macro = macros.Find(item => item.Id == id);
-            if (macro != null && !macro.Disabled) playback.Toggle(macro);
+            if (macro != null && !macro.Disabled && macro.Shortcut != null) playback.Toggle(macro);
         }
 
         private void RefreshStates()
@@ -687,24 +720,26 @@ namespace MacroTeclas
 
         private string MacroState(MacroDefinition macro)
         {
+            if (macro.Shortcut == null) return "Sem atalho";
             return macro.Disabled ? "Desativada" : playback.State(macro.Id);
         }
 
         private void MarkEdited()
         {
-            if (!updating) dirty = true;
+            if (updating || dirty) return;
+            dirty = true;
+            ShowDefaultStatus();
         }
 
-        private void ShowDefaultStatus()
+        private void ShowDefaultStatus(string prefix = "")
         {
-            if (macros.Any(macro => macro.Id == editingId && macro.Disabled))
-            {
-                ShowStatus("Clique em Habilitar macro para voltar a usar o atalho.");
-                return;
-            }
-            ShowStatus(editingId.HasValue && !dirty
-                ? "Com a janela de destino em foco, use o atalho para iniciar ou pausar."
-                : "Adicione as teclas, defina os intervalos e salve a macro.");
+            string hint;
+            if (dirty) hint = "Alterações pendentes. Clique em Salvar.";
+            else if (!editingId.HasValue) hint = "Adicione as teclas, defina os intervalos e salve a macro.";
+            else if (shortcut == null) hint = "Associe um atalho quando quiser executar esta macro.";
+            else if (macros.Any(macro => macro.Id == editingId && macro.Disabled)) hint = "Clique em Habilitar macro para voltar a usar o atalho.";
+            else hint = "Com a janela de destino em foco, use o atalho para iniciar ou pausar.";
+            ShowStatus(prefix + hint);
         }
 
         private bool ShowError(string message)

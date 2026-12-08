@@ -65,7 +65,7 @@ namespace MacroTeclas
             var bindings = new Dictionary<int, Guid>();
             foreach (var macro in macros)
             {
-                if (!macro.Disabled) bindings.Add(macro.Shortcut.Identity, macro.Id);
+                if (!macro.Disabled && macro.Shortcut != null) bindings.Add(macro.Shortcut.Identity, macro.Id);
             }
             shortcuts = bindings;
         }

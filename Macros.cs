@@ -51,7 +51,7 @@ namespace MacroTeclas
     {
         [DataMember] public Guid Id;
         [DataMember] public string Name;
-        [DataMember] public KeyStroke Shortcut;
+        [DataMember(EmitDefaultValue = false)] public KeyStroke Shortcut;
         [DataMember] public bool Repeat;
         [DataMember(EmitDefaultValue = false)] public bool Disabled;
         [DataMember] public List<MacroStep> Steps;
@@ -134,8 +134,8 @@ namespace MacroTeclas
             foreach (var macro in macros)
             {
                 if (macro == null || macro.Id == Guid.Empty || !ids.Add(macro.Id)
-                    || string.IsNullOrWhiteSpace(macro.Name) || macro.Shortcut == null
-                    || !macro.Shortcut.CanBind || !shortcuts.Add(macro.Shortcut.Identity)
+                    || string.IsNullOrWhiteSpace(macro.Name)
+                    || (macro.Shortcut != null && (!macro.Shortcut.CanBind || !shortcuts.Add(macro.Shortcut.Identity)))
                     || macro.Steps == null || macro.Steps.Count == 0)
                 {
                     throw new SerializationException("Macro inválida.");
