@@ -1,0 +1,8 @@
+/dist/
+/test-*/
+/*-test-*/
+/*-notepad-*/
+*.exe
+*.pdb
+macros*.json
+keys.log*

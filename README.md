@@ -1,0 +1,25 @@
+# MacroTeclas
+
+Aplicativo Windows para executar sequências de teclas com atalhos de teclado ou pelos botões laterais do mouse.
+
+## Usar
+
+1. Crie uma macro, dê um nome e adicione as teclas na ordem desejada.
+2. Defina **Espera após (ms)** em cada linha. Marque **Repetir sequência** para rodar a sequência em ciclo.
+3. Clique em **Associar tecla**, pressione uma tecla ou um botão lateral e salve. Use o atalho com a janela de destino em foco.
+
+Para uma tecla com intervalo próprio, preencha **A cada (ms)**. Ela dispara ao iniciar, ao retomar e depois no intervalo definido. Nessa linha, **Espera após (ms)** determina quanto tempo as demais teclas aguardam após a primeira soltura. **Toque a cada (ms)** repete a tecla dentro dessa espera.
+
+Por exemplo, para repetir o `1` durante uma espera de `240` ms a cada `8000` ms, use `60` em **Toque a cada (ms)**. As demais teclas retomam de onde pararam ao fim da espera.
+
+**Desativar macro** interrompe a execução e libera o atalho para uso normal. **Habilitar macro** disponibiliza novamente o atalho para o próximo acionamento. As macros são salvas no perfil local do Windows.
+
+## Compilar
+
+Em um Windows com .NET Framework 4.8, use o PowerShell para compilar o aplicativo.
+
+```powershell
+.\build.ps1
+```
+
+O executável é gerado em `dist/MacroTeclas.exe`. Use `-Destination` para escolher outro caminho.
