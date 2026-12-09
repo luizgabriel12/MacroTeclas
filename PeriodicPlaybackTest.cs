@@ -20,6 +20,8 @@ namespace MacroTeclas
                 Application.SetCompatibleTextRenderingDefault(false);
                 TestSaveAndReassignShortcut(args[0]);
                 TestMouseActions(args[0]);
+                TestIndependentMacros();
+                TestMacrosSharingAButton();
                 TestStorageAndEditor(args[0]);
                 TestOverlappingCadences();
                 TestRepeatedTapsDuringWait();
@@ -30,6 +32,59 @@ namespace MacroTeclas
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+
+        private static void TestIndependentMacros()
+        {
+            var first = Macro(Step(Keys.D1, 450, true, 130), Step(Keys.D2, 16));
+            var second = Macro(Step(Keys.A, 11), Step(Keys.B, 11));
+            using (var harness = new Harness())
+            {
+                harness.Playback.Toggle(first);
+                harness.Playback.Toggle(second);
+                Assert(harness.Playback.State(first.Id) == "Em execução" && harness.Playback.State(second.Id) == "Em execução",
+                    "Starting another macro keeps the first running");
+                Assert(harness.Events.Take(2).Select(tap => tap.Key).SequenceEqual(new[] { Keys.D1, Keys.A }),
+                    "The wait in the first macro does not delay different keys in the second");
+                harness.Until(() => harness.Events.Count(tap => tap.Key == Keys.D2) >= 3, 1500);
+
+                harness.Playback.Toggle(first);
+                int pausedAt = harness.Events.Count;
+                harness.RunFor(100);
+                var whilePaused = harness.Events.Skip(pausedAt).ToArray();
+                Assert(harness.Playback.State(first.Id) == "Pausada" && harness.Playback.State(second.Id) == "Em execução",
+                    "Pausing by shortcut changes only that macro's state");
+                Assert(whilePaused.Length >= 3 && whilePaused.All(tap => tap.Key == Keys.A || tap.Key == Keys.B), "The other macro continues by itself");
+
+                int resumeAt = harness.Events.Count;
+                harness.Playback.Toggle(first);
+                Assert(harness.Events[resumeAt].Key == Keys.D1, "Resuming restarts the first macro's periodic key");
+                harness.Playback.Reset(second.Id);
+                int removedAt = harness.Events.Count;
+                harness.Until(() => harness.Events.Count > removedAt, 1500);
+                Assert(harness.Playback.State(first.Id) == "Em execução" && harness.Playback.State(second.Id) == "Pronta"
+                    && harness.Events[removedAt].Key == Keys.D2, "Resetting one macro leaves the other running");
+            }
+            Console.WriteLine("PASS: two macros run together and starting, pausing, resuming or resetting one leaves the other running.");
+        }
+
+        private static void TestMacrosSharingAButton()
+        {
+            var button = new KeyStroke { MouseButton = MouseButtonId.Left };
+            var first = Macro(new MacroStep { Key = button, EveryMs = 1 });
+            var second = Macro(new MacroStep { Key = button, DelayMs = 0 }, Step(Keys.A, 0));
+            second.Repeat = false;
+            using (var harness = new Harness())
+            {
+                harness.Playback.Toggle(first);
+                harness.Playback.Toggle(second);
+                Assert(harness.Events.Count == 1 && harness.Releases.Count == 0, "A second macro waits for a shared button that is still held");
+                harness.Until(() => harness.Playback.State(second.Id) == "Pronta", 1500);
+                Assert(harness.Events.Count >= 3 && harness.Releases[0].Milliseconds <= harness.Events[1].Milliseconds
+                    && harness.Events[1].MouseButton == MouseButtonId.Left && harness.Events[2].Key == Keys.A, "The second macro plays the shared click after the release");
+                Assert(harness.Playback.State(first.Id) == "Em execução", "A one-shot macro ending does not stop another macro");
+            }
+            Console.WriteLine("PASS: a shared button is released before another macro uses it, and one-shot completion is independent.");
         }
 
         private static void TestSaveAndReassignShortcut(string folder)

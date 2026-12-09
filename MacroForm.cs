@@ -117,7 +117,7 @@ namespace MacroTeclas
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
-            playback.Pause();
+            playback.PauseAll();
         }
 
         protected override void OnDeactivate(EventArgs e)

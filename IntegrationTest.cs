@@ -394,11 +394,17 @@ namespace MacroTeclas
                 "Repeating macro respects both delays, including wraparound");
 
             Tap(targetWindow, Keys.F8);
-            Until(() => ReadKeys(eventFile).Count >= 9, "Switching macros sends the other sequence");
-            Assert(ReadKeys(eventFile).Skip(6).Take(3).Select(line => line[0]).SequenceEqual(new[] { "A", "B", "C" }), "Only the most recently triggered macro runs");
+            Until(() => ReadKeys(eventFile).Skip(6).Any(line => line[0] == "C"), "The second macro completes while another is running");
+            var concurrent = ReadKeys(eventFile).Skip(6).Select(line => line[0]).ToArray();
+            Assert(concurrent.Where(key => key == "A" || key == "B" || key == "C").SequenceEqual(new[] { "A", "B", "C" }), "The one-shot macro keeps its own order");
+            Assert(concurrent.Contains("F9") || concurrent.Contains("D"), "Starting one macro does not pause the repeating macro");
 
             Tap(targetWindow, Keys.F9);
-            Until(() => ReadKeys(eventFile).Count >= 10, "Switch-paused macro can resume");
+            int pausedCount = ReadKeys(eventFile).Count;
+            Thread.Sleep(400);
+            Assert(ReadKeys(eventFile).Count == pausedCount, "The repeating macro pauses with its own shortcut");
+            Tap(targetWindow, Keys.F9);
+            Until(() => ReadKeys(eventFile).Count > pausedCount, "The repeating macro resumes with its own shortcut");
             Focus(editorWindow);
             int entered = ReadKeys(eventFile).Count;
             Thread.Sleep(300);
