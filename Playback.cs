@@ -87,7 +87,7 @@ namespace MacroTeclas
         public event Action<string> Failed;
 
         public Playback(Action<Action> dispatch)
-            : this(dispatch, NativeKeyboard.HasPlaybackTarget, NativeKeyboard.TryTap, NativeKeyboard.TrySetKeyState)
+            : this(dispatch, NativeKeyboard.HasPlaybackTarget, NativeKeyboard.TryTap, NativeKeyboard.TrySetInputState)
         {
         }
 
@@ -169,7 +169,7 @@ namespace MacroTeclas
                 }
                 if (!ReleasePeriodicKey())
                 {
-                    ReportFailure("Não foi possível soltar a tecla periódica.");
+                    ReportFailure("Não foi possível soltar a tecla ou o botão do mouse.");
                     return;
                 }
                 if (position.PausingOtherKeys != null && !burstPress)
@@ -219,7 +219,7 @@ namespace MacroTeclas
                 var step = position.Sequence[position.NextStep];
                 if (!tapKey(step.Key))
                 {
-                    ReportFailure("Não foi possível enviar a tecla à janela ativa.");
+                    ReportFailure("Não foi possível executar a ação na janela de destino.");
                     return;
                 }
 
@@ -303,7 +303,7 @@ namespace MacroTeclas
         {
             if (!setKeyState(key, false))
             {
-                ReportFailure("Não foi possível pressionar a tecla periódica.");
+                ReportFailure("Não foi possível pressionar a tecla ou o botão do mouse.");
                 return false;
             }
             periodicKeyDown = key;

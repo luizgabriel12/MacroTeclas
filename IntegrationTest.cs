@@ -22,11 +22,12 @@ namespace MacroTeclas
         [STAThread]
         public static int Main(string[] args)
         {
-            if (args.Length == 2 && (args[0] == "--editor" || args[0] == "--receiver"))
+            if (args.Length == 2 && (args[0] == "--editor" || args[0] == "--receiver" || args[0] == "--mouse-receiver"))
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (args[0] == "--editor") Application.Run(new MacroForm(new MacroStore(args[1])));
+                else if (args[0] == "--mouse-receiver") RunMouseReceiver(args[1]);
                 else RunReceiver(args[1]);
                 return 0;
             }
@@ -35,10 +36,93 @@ namespace MacroTeclas
             {
                 if (args[0] == "--notepad") TestNotepad(args[1]);
                 else if (args[0] == "--side-buttons") TestSideButtons(args[1]);
+                else if (args[0] == "--mouse-actions") TestMouseActions(args[1]);
                 else RunScenario(args[0]);
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+
+        private static void TestMouseActions(string folder)
+        {
+            Until(DesktopIsIdle, "The desktop was busy. Live keyboard and mouse input was skipped.");
+            Directory.CreateDirectory(folder);
+            string macrosFile = Path.Combine(folder, "macros.json");
+            string eventFile = Path.Combine(folder, "keys.log");
+
+            // An older running MacroTeclas does not recognize the mouse playback marker.
+            bool testSideButtons = !Process.GetProcesses().Any(process => process.ProcessName.StartsWith("MacroTeclas", StringComparison.OrdinalIgnoreCase));
+            var macro = new MacroDefinition
+            {
+                Id = Guid.NewGuid(), Name = "Teclas e cliques",
+                Shortcut = testSideButtons ? new KeyStroke { MouseButton = MouseButtonId.Side1 } : Stroke(Keys.F20),
+                Steps = new List<MacroStep>()
+            };
+            var expected = new List<string>();
+            foreach (int button in new[] { MouseButtonId.Left, MouseButtonId.Right, MouseButtonId.Middle })
+            {
+                macro.Steps.Add(new MacroStep { Key = new KeyStroke { MouseButton = button }, DelayMs = 80 });
+            }
+            macro.Steps.Insert(1, new MacroStep { Key = Stroke(Keys.A), DelayMs = 80 });
+            expected.AddRange(new[] { "Left down", "Left up", "A", "Right down", "Right up", "Middle down", "Middle up" });
+            if (testSideButtons)
+            {
+                macro.Steps.Add(new MacroStep { Key = new KeyStroke { MouseButton = MouseButtonId.Side1 }, DelayMs = 80 });
+                macro.Steps.Add(new MacroStep { Key = new KeyStroke { MouseButton = MouseButtonId.Side2 }, DelayMs = 80 });
+                expected.AddRange(new[] { "XButton1 down", "XButton1 up", "XButton2 down", "XButton2 up" });
+            }
+            new MacroStore(macrosFile).Save(new List<MacroDefinition> { macro });
+
+            IntPtr previousWindow = GetForegroundWindow();
+            Point previousCursor;
+            GetCursorPos(out previousCursor);
+            using (var target = StartChild("--mouse-receiver", eventFile))
+            using (var editor = StartChild("--editor", macrosFile))
+            {
+                try
+                {
+                    targetWindow = FindWindow(target);
+                    editorWindow = FindWindow(editor);
+                    FocusTarget();
+                    Rectangle rect;
+                    GetWindowRect(targetWindow, out rect);
+                    var testPoint = new Point(rect.Left + 100, rect.Top + 100);
+                    Assert(GetAncestor(WindowFromPoint(testPoint), 2) == targetWindow, "Mouse playback is confined to the test target");
+                    SetCursorPos(testPoint.X, testPoint.Y);
+                    if (testSideButtons) ClickSideButton(targetWindow, MouseButtonId.Side1);
+                    else Tap(targetWindow, Keys.F20);
+                    Until(() => ReadKeys(eventFile).Count >= expected.Count, "The receiver gets both mouse button edges and the keyboard step");
+                    var received = ReadKeys(eventFile);
+                    Assert(received.Select(line => line[0]).SequenceEqual(expected), "Mouse and keyboard events arrive in order without retriggering the macro");
+                    Assert(MillisecondsBetween(received[1], received[2]) >= 70, "The click respects its configured delay before the keyboard step");
+                    Point afterPlayback;
+                    GetCursorPos(out afterPlayback);
+                    Assert(afterPlayback == testPoint, "Clicks use the current pointer location");
+                }
+                finally
+                {
+                    Close(editor);
+                    Close(target);
+                    SetCursorPos(previousCursor.X, previousCursor.Y);
+                    if (previousWindow != IntPtr.Zero) SetForegroundWindow(previousWindow);
+                }
+            }
+            Console.WriteLine(testSideButtons ? "PASS: all five mouse buttons and the keyboard step were delivered without retriggering."
+                : "PASS: left, right, middle and keyboard input reached the test window. Side-button injection was skipped because another MacroTeclas is running.");
+        }
+
+        private static void RunMouseReceiver(string path)
+        {
+            using (var window = new Form { Text = "MacroTeclas — teste de cliques", StartPosition = FormStartPosition.CenterScreen, Size = new Size(530, 275), KeyPreview = true })
+            {
+                var button = new Button { Dock = DockStyle.Fill, Text = "Janela de teste" };
+                Action<string> record = value => File.AppendAllText(path, value + "," + DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture) + Environment.NewLine);
+                window.KeyDown += (_, args) => record(args.KeyCode.ToString());
+                button.MouseDown += (_, args) => record(args.Button + " down");
+                button.MouseUp += (_, args) => record(args.Button + " up");
+                window.Controls.Add(button);
+                Application.Run(window);
+            }
         }
 
         private static void TestSideButtons(string folder)

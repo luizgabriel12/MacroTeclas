@@ -6,6 +6,15 @@ using System.Runtime.Serialization.Json;
 
 namespace MacroTeclas
 {
+    internal static class MouseButtonId
+    {
+        public const int Side1 = 1;
+        public const int Side2 = 2;
+        public const int Left = 3;
+        public const int Right = 4;
+        public const int Middle = 5;
+    }
+
     [DataContract]
     internal sealed class KeyStroke
     {
@@ -21,15 +30,24 @@ namespace MacroTeclas
 
         public bool CanSend
         {
-            get { return MouseButton == 0 && VirtualKey >= 8 && VirtualKey <= 254 && VirtualKey != 0xE5 && VirtualKey != 0xE7 && ScanCode >= 0 && ScanCode <= 0xFF; }
+            get
+            {
+                if (MouseButton != 0)
+                {
+                    return MouseButton >= MouseButtonId.Side1 && MouseButton <= MouseButtonId.Middle
+                        && VirtualKey == 0 && ScanCode == 0 && !Extended;
+                }
+                return VirtualKey >= 8 && VirtualKey <= 254 && VirtualKey != 0xE5 && VirtualKey != 0xE7 && ScanCode >= 0 && ScanCode <= 0xFF;
+            }
         }
 
         public bool CanBind
         {
             get
             {
-                if (MouseButton != 0) return (MouseButton == 1 || MouseButton == 2) && VirtualKey == 0 && ScanCode == 0 && !Extended;
-                return CanSend && (VirtualKey < 0x10 || VirtualKey > 0x12)
+                if (!CanSend) return false;
+                if (MouseButton != 0) return MouseButton == MouseButtonId.Side1 || MouseButton == MouseButtonId.Side2;
+                return (VirtualKey < 0x10 || VirtualKey > 0x12)
                     && VirtualKey != 0x5B && VirtualKey != 0x5C
                     && (VirtualKey < 0xA0 || VirtualKey > 0xA5);
             }

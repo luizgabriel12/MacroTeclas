@@ -19,6 +19,7 @@ namespace MacroTeclas
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 TestSaveAndReassignShortcut(args[0]);
+                TestMouseActions(args[0]);
                 TestStorageAndEditor(args[0]);
                 TestOverlappingCadences();
                 TestRepeatedTapsDuringWait();
@@ -91,6 +92,70 @@ namespace MacroTeclas
             Invoke(form, "AcceptKey", request, key, forShortcut);
         }
 
+        private static void TestMouseActions(string folder)
+        {
+            var store = new MacroStore(Path.Combine(folder, "clicks", "macros.json"));
+            var expected = new[] { MouseButtonId.Left, MouseButtonId.Right, MouseButtonId.Middle, MouseButtonId.Side1, MouseButtonId.Side2 };
+            using (var form = new MacroForm(store))
+            {
+                form.Controls.Find("MacroName", true).Single().Text = "Tecla e cliques";
+                var menu = (ContextMenuStrip)typeof(MacroForm).GetField("clickMenu", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(form);
+                menu.Items[0].PerformClick();
+                CaptureInEditor(form, new KeyStroke { VirtualKey = (int)Keys.A }, false);
+                for (int index = 1; index < menu.Items.Count; index++) menu.Items[index].PerformClick();
+
+                var grid = (DataGridView)form.Controls.Find("MacroSteps", true).Single();
+                grid.Rows[0].Cells[1].Value = "120";
+                grid.Rows[0].Cells[2].Value = "9000";
+                grid.Rows[0].Cells[3].Value = "60";
+                CaptureInEditor(form, new KeyStroke { MouseButton = MouseButtonId.Side1 }, true);
+                Assert((bool)Invoke(form, "SaveEditor"), "A mixed sequence can include mouse buttons and a side-button shortcut");
+            }
+
+            var saved = store.Load().Single();
+            Assert(saved.Steps.Select(step => step.Key.MouseButton).Where(button => button != 0).SequenceEqual(expected), "The five mouse choices survive a save and load");
+            Assert(saved.Steps[1].Key.VirtualKey == (int)Keys.A, "Keyboard and mouse actions keep their order");
+            Assert(saved.Steps[0].EveryMs == 9000 && saved.Steps[0].PauseAfterReleaseMs == 120 && saved.Steps[0].BurstEveryMs == 60,
+                "Mouse actions support the same timing options as a key");
+            Assert(saved.Steps[0].Key.CanSend && !saved.Steps[0].Key.CanBind && saved.Shortcut.MouseButton == MouseButtonId.Side1,
+                "Adding a primary mouse click does not turn it into a global shortcut");
+            VerifyMouseInputPackets(saved.Steps.Where(step => step.Key.MouseButton != 0).Select(step => step.Key).ToArray());
+
+            using (var harness = new Harness())
+            {
+                harness.Playback.Toggle(saved);
+                harness.Until(() => harness.Events.Count == 7, 2000);
+                Assert(harness.Events.Take(2).All(tap => tap.MouseButton == MouseButtonId.Left)
+                    && harness.Releases.Count == 2 && harness.Releases.All(tap => tap.MouseButton == MouseButtonId.Left),
+                    "The periodic click and its additional click both press and release the button");
+                Assert(harness.Events.Skip(2).Select(tap => tap.MouseButton).SequenceEqual(new[] { 0, MouseButtonId.Right, MouseButtonId.Middle, MouseButtonId.Side1, MouseButtonId.Side2 }),
+                    "The keyboard and remaining mouse clicks play in order after the wait");
+            }
+            Console.WriteLine("PASS: editor mouse menu, saving/reopening five mouse actions, mixed playback, periodic click and repeated click.");
+        }
+
+        private static void VerifyMouseInputPackets(KeyStroke[] clicks)
+        {
+            var build = typeof(NativeKeyboard).GetMethod("BuildInput", BindingFlags.NonPublic | BindingFlags.Static);
+            var downFlags = new uint[] { 0x02, 0x08, 0x20, 0x80, 0x80 };
+            var buttonData = new uint[] { 0, 0, 0, 1, 2 };
+            for (int index = 0; index < clicks.Length; index++)
+            {
+                foreach (bool released in new[] { false, true })
+                {
+                    object packet = build.Invoke(null, new object[] { clicks[index], released });
+                    object inputData = packet.GetType().GetField("Data").GetValue(packet);
+                    object mouse = inputData.GetType().GetField("Mouse").GetValue(inputData);
+                    Assert((uint)packet.GetType().GetField("Type").GetValue(packet) == 0, "Click is packaged as Win32 mouse input");
+                    Assert((uint)mouse.GetType().GetField("Flags").GetValue(mouse) == (released ? downFlags[index] << 1 : downFlags[index]),
+                        "Down and up events use the correct Win32 flags");
+                    Assert((uint)mouse.GetType().GetField("MouseData").GetValue(mouse) == buttonData[index], "Side button events keep the correct button ID");
+                    Assert((UIntPtr)mouse.GetType().GetField("ExtraInfo").GetValue(mouse) == NativeKeyboard.PlaybackMarker,
+                        "Replayed clicks carry the marker used to ignore our own shortcuts");
+                }
+            }
+        }
+
         private static void TestStorageAndEditor(string folder)
         {
             Directory.CreateDirectory(folder);
@@ -146,7 +211,7 @@ namespace MacroTeclas
             Assert(saved.Steps.Select(step => step.EveryMs).SequenceEqual(new[] { 8000, 0, 2900, 0, 0 }), "Multiple independent intervals survive saving and reordering");
             Assert(saved.Steps.Select(step => step.PauseAfterReleaseMs).SequenceEqual(new[] { 250, 0, 350, 0, 0 }), "Different added waits survive saving and reordering");
             Assert(saved.Steps.Select(step => step.BurstEveryMs).SequenceEqual(new[] { 55, 0, 60, 0, 0 }), "Burst intervals survive saving and reordering");
-            Assert(saved.Shortcut.MouseButton == 2 && saved.Shortcut.CanBind && !saved.Shortcut.CanSend, "The mouse shortcut persists and stays out of the keyboard sequence");
+            Assert(saved.Shortcut.MouseButton == 2 && saved.Shortcut.CanBind && saved.Shortcut.CanSend, "A saved side button can act as both a shortcut and a sequence step");
             Assert(NativeKeyboard.DisplayName(saved.Shortcut) == "Mouse 5", "Display the standard Windows side-button number");
             Assert(File.ReadAllText(previous) == oldContents, "Saving in the new version preserves the previous data file");
             using (var form = new MacroForm(store))
@@ -379,7 +444,7 @@ namespace MacroTeclas
 
             private bool Record(List<Tap> events, KeyStroke key)
             {
-                events.Add(new Tap { Key = (Keys)key.VirtualKey, Milliseconds = clock.Elapsed.TotalMilliseconds });
+                events.Add(new Tap { Key = (Keys)key.VirtualKey, MouseButton = key.MouseButton, Milliseconds = clock.Elapsed.TotalMilliseconds });
                 return true;
             }
         }
@@ -387,6 +452,7 @@ namespace MacroTeclas
         private sealed class Tap
         {
             public Keys Key;
+            public int MouseButton;
             public double Milliseconds;
         }
     }

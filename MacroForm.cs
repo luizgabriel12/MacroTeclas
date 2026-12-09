@@ -30,11 +30,13 @@ namespace MacroTeclas
         private readonly TextBox nameBox = new TextBox();
         private readonly CheckBox repeatBox = new CheckBox();
         private readonly DataGridView steps = new DataGridView();
+        private readonly ContextMenuStrip clickMenu = new ContextMenuStrip();
         private readonly Label shortcutLabel = new Label();
         private readonly Label status = new Label();
         private readonly Button bindButton;
         private readonly Button removeShortcutButton;
         private readonly Button addButton;
+        private readonly Button addClickButton;
         private readonly Button upButton;
         private readonly Button downButton;
         private readonly Button removeButton;
@@ -67,12 +69,18 @@ namespace MacroTeclas
 
             bindButton = Button("Associar tecla", () => BeginCapture(true), 142);
             removeShortcutButton = Button("Remover atalho", RemoveShortcut, 136);
-            addButton = Button("Adicionar tecla", () => BeginCapture(false), 142);
-            upButton = Button("Subir", () => MoveStep(-1), 68);
-            downButton = Button("Descer", () => MoveStep(1), 73);
-            removeButton = Button("Remover", RemoveStep, 86);
+            addButton = Button("Adicionar tecla", () => BeginCapture(false), 126);
+            addClickButton = Button("Adicionar clique", ShowClickMenu, 131);
+            upButton = Button("Subir", () => MoveStep(-1), 52);
+            downButton = Button("Descer", () => MoveStep(1), 60);
+            removeButton = Button("Remover", RemoveStep, 72);
             toggleEnabledButton = Button("Desativar macro", ToggleEnabled, 142);
             deleteButton = Button("Excluir macro", DeleteMacro, 121);
+            foreach (int button in new[] { MouseButtonId.Left, MouseButtonId.Right, MouseButtonId.Middle, MouseButtonId.Side1, MouseButtonId.Side2 })
+            {
+                var action = new KeyStroke { MouseButton = button };
+                clickMenu.Items.Add(NativeKeyboard.DisplayName(action), null, (_, __) => AddAction(action));
+            }
             Controls.Add(BuildLayout());
 
             nameBox.TextChanged += delegate { MarkEdited(); };
@@ -135,6 +143,7 @@ namespace MacroTeclas
                 closing = true;
                 playback.Dispose();
                 input.Dispose();
+                clickMenu.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -222,17 +231,17 @@ namespace MacroTeclas
             repeatBox.Dock = DockStyle.Right;
             panel.Controls.Add(Row(bindButton, shortcutLabel, removeShortcutButton), 0, 2);
 
-            var stepLabel = Label("Teclas da macro");
+            var stepLabel = Label("Ações da macro");
             stepLabel.Font = new Font(Font, FontStyle.Bold);
             stepLabel.Dock = DockStyle.Left;
             var stepHeader = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             stepHeader.Controls.Add(stepLabel);
             stepHeader.Controls.Add(repeatBox);
             panel.Controls.Add(stepHeader, 0, 3);
-            panel.Controls.Add(Row(addButton, upButton, downButton, removeButton), 0, 4);
+            panel.Controls.Add(Row(addButton, addClickButton, upButton, downButton, removeButton), 0, 4);
 
             steps.Name = "MacroSteps";
-            steps.AccessibleName = "Teclas da macro";
+            steps.AccessibleName = "Ações da macro";
             steps.Dock = DockStyle.Fill;
             steps.Margin = Padding.Empty;
             steps.BackgroundColor = Color.White;
@@ -254,18 +263,18 @@ namespace MacroTeclas
             steps.MultiSelect = false;
             steps.Columns.Add(new DataGridViewTextBoxColumn
             {
-                Name = "Key", HeaderText = "Tecla", ReadOnly = true,
+                Name = "Key", HeaderText = "Ação", ReadOnly = true,
                 AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable
             });
             steps.Columns.Add(IntervalColumn("Wait", "Espera após (ms)", 135));
-            steps.Columns[WaitColumn].ToolTipText = "Para uma tecla com A cada (ms), as demais aguardam este tempo depois que ela é solta.";
+            steps.Columns[WaitColumn].ToolTipText = "Para uma ação com A cada (ms), as demais aguardam este tempo depois que o botão ou a tecla é solto.";
             steps.Columns.Add(IntervalColumn("Every", "A cada (ms)", 109));
-            steps.Columns[EveryColumn].ToolTipText = "Dispara a tecla ao iniciar, ao retomar e no intervalo definido.";
+            steps.Columns[EveryColumn].ToolTipText = "Executa a ação ao iniciar, ao retomar e no intervalo definido.";
             steps.Columns.Add(IntervalColumn("Burst", "Toque a cada (ms)", 144));
             steps.Columns[BurstColumn].ToolTipText = "Informe o intervalo entre os toques durante a espera. Deixe em branco para o toque único.";
             panel.Controls.Add(steps, 0, 5);
 
-            var intervalHint = Label("Preencha Toque a cada (ms) para repetir a tecla durante a espera.");
+            var intervalHint = Label("Preencha Toque a cada (ms) para repetir a ação durante a espera.");
             intervalHint.ForeColor = Muted;
             intervalHint.Margin = new Padding(0, 7, 0, 0);
             panel.Controls.Add(intervalHint, 0, 6);
@@ -427,7 +436,7 @@ namespace MacroTeclas
                 nameBox.Focus();
                 return ShowError("Digite um nome para a macro.");
             }
-            if (steps.Rows.Count == 0) return ShowError("Adicione pelo menos uma tecla à sequência.");
+            if (steps.Rows.Count == 0) return ShowError("Adicione pelo menos uma tecla ou um clique.");
             if (shortcut != null && ShortcutInUse(shortcut)) return ShowError("Essa tecla já está associada a outra macro.");
 
             var sequence = new List<MacroStep>();
@@ -621,10 +630,24 @@ namespace MacroTeclas
                     return;
                 }
 
-                AddStep(key, DefaultDelayMs, 0, 0);
-                SelectStep(steps.Rows.Count - 1, WaitColumn);
-                MarkEdited();
+                AddAction(key);
+                return;
             }
+            ShowDefaultStatus();
+        }
+
+        private void ShowClickMenu()
+        {
+            CancelCapture(true);
+            clickMenu.Show(addClickButton, new Point(0, addClickButton.Height));
+        }
+
+        private void AddAction(KeyStroke key)
+        {
+            if (!CommitStepEdit()) return;
+            AddStep(key, DefaultDelayMs, 0, 0);
+            SelectStep(steps.Rows.Count - 1, WaitColumn);
+            MarkEdited();
             ShowDefaultStatus();
         }
 
@@ -735,7 +758,7 @@ namespace MacroTeclas
         {
             string hint;
             if (dirty) hint = "Alterações pendentes. Clique em Salvar.";
-            else if (!editingId.HasValue) hint = "Adicione as teclas, defina os intervalos e salve a macro.";
+            else if (!editingId.HasValue) hint = "Adicione teclas ou cliques, defina os intervalos e salve a macro.";
             else if (shortcut == null) hint = "Associe um atalho quando quiser executar esta macro.";
             else if (macros.Any(macro => macro.Id == editingId && macro.Disabled)) hint = "Clique em Habilitar macro para voltar a usar o atalho.";
             else hint = "Com a janela de destino em foco, use o atalho para iniciar ou pausar.";

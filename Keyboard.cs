@@ -132,7 +132,8 @@ namespace MacroTeclas
             {
                 var input = (NativeKeyboard.HookMouse)Marshal.PtrToStructure(data, typeof(NativeKeyboard.HookMouse));
                 int button = (int)(input.MouseData >> 16);
-                if ((button == 1 || button == 2) && HandleInput(new KeyStroke { MouseButton = button }, type == XButtonUp))
+                if (input.ExtraInfo != NativeKeyboard.PlaybackMarker && (button == MouseButtonId.Side1 || button == MouseButtonId.Side2)
+                    && HandleInput(new KeyStroke { MouseButton = button }, type == XButtonUp))
                 {
                     return new IntPtr(1);
                 }
@@ -175,7 +176,12 @@ namespace MacroTeclas
 
     internal static class NativeKeyboard
     {
+        private const uint InputMouse = 0;
         private const uint InputKeyboard = 1;
+        private const uint MouseLeftDown = 0x0002;
+        private const uint MouseRightDown = 0x0008;
+        private const uint MouseMiddleDown = 0x0020;
+        private const uint MouseXDown = 0x0080;
         private const uint ExtendedKey = 1;
         private const uint KeyUp = 2;
         private const uint UseScanCode = 8;
@@ -185,21 +191,24 @@ namespace MacroTeclas
 
         public static bool TryTap(KeyStroke key)
         {
-            var down = BuildKeyInput(key, false);
-            var up = down;
-            up.Data.Keyboard.Flags |= KeyUp;
+            if (key.MouseButton != 0 && !HasClickTarget()) return false;
+            var down = BuildInput(key, false);
+            var up = BuildInput(key, true);
             uint sent = SendInput(2, new[] { down, up }, InputSize);
             if (sent == 1) SendInput(1, new[] { up }, InputSize);
             return sent == 2;
         }
 
-        public static bool TrySetKeyState(KeyStroke key, bool released)
+        public static bool TrySetInputState(KeyStroke key, bool released)
         {
-            return SendInput(1, new[] { BuildKeyInput(key, released) }, InputSize) == 1;
+            if (!released && key.MouseButton != 0 && !HasClickTarget()) return false;
+            return SendInput(1, new[] { BuildInput(key, released) }, InputSize) == 1;
         }
 
-        private static Input BuildKeyInput(KeyStroke key, bool released)
+        private static Input BuildInput(KeyStroke key, bool released)
         {
+            if (key.MouseButton != 0) return BuildMouseInput(key.MouseButton, released);
+
             bool useScan = key.ScanCode != 0 && key.VirtualKey != 0x13 && key.VirtualKey != 0x2C;
             return new Input
             {
@@ -217,6 +226,34 @@ namespace MacroTeclas
             };
         }
 
+        private static Input BuildMouseInput(int button, bool released)
+        {
+            uint downFlag;
+            uint mouseData = 0;
+            switch (button)
+            {
+                case MouseButtonId.Left: downFlag = MouseLeftDown; break;
+                case MouseButtonId.Right: downFlag = MouseRightDown; break;
+                case MouseButtonId.Middle: downFlag = MouseMiddleDown; break;
+                case MouseButtonId.Side1:
+                case MouseButtonId.Side2:
+                    downFlag = MouseXDown;
+                    mouseData = (uint)button;
+                    break;
+                default: throw new ArgumentOutOfRangeException("button");
+            }
+
+            // Each Win32 mouse-button up flag is the next bit after its down flag.
+            return new Input
+            {
+                Type = InputMouse,
+                Data = new InputData
+                {
+                    Mouse = new MouseInput { MouseData = mouseData, Flags = released ? downFlag << 1 : downFlag, ExtraInfo = PlaybackMarker }
+                }
+            };
+        }
+
         public static bool IsEditorInFront()
         {
             IntPtr foreground = GetForegroundWindow();
@@ -228,10 +265,20 @@ namespace MacroTeclas
 
         public static bool HasPlaybackTarget()
         {
-            IntPtr foreground = GetForegroundWindow();
-            if (foreground == IntPtr.Zero) return false;
+            return IsExternalWindow(GetForegroundWindow());
+        }
+
+        private static bool HasClickTarget()
+        {
+            Point cursor;
+            return GetCursorPos(out cursor) && IsExternalWindow(WindowFromPoint(cursor));
+        }
+
+        private static bool IsExternalWindow(IntPtr window)
+        {
+            if (window == IntPtr.Zero) return false;
             uint process;
-            GetWindowThreadProcessId(foreground, out process);
+            GetWindowThreadProcessId(window, out process);
             return process != 0 && process != OwnProcess;
         }
 
@@ -244,7 +291,14 @@ namespace MacroTeclas
         public static string DisplayName(KeyStroke key)
         {
             if (key == null) return "Sem atalho";
-            if (key.MouseButton != 0) return "Mouse " + (key.MouseButton + 3);
+            switch (key.MouseButton)
+            {
+                case MouseButtonId.Left: return "Clique esquerdo";
+                case MouseButtonId.Right: return "Clique direito";
+                case MouseButtonId.Middle: return "Clique do meio";
+                case MouseButtonId.Side1: return "Mouse 4";
+                case MouseButtonId.Side2: return "Mouse 5";
+            }
             if (key.VirtualKey >= 0x70 && key.VirtualKey <= 0x87) return "F" + (key.VirtualKey - 0x6F);
             if (key.VirtualKey >= 0x60 && key.VirtualKey <= 0x69) return (key.VirtualKey - 0x60) + " (numérico)";
             switch (key.VirtualKey)
@@ -270,6 +324,12 @@ namespace MacroTeclas
             int parameter = (key.ScanCode << 16) | (key.Extended ? 1 << 24 : 0);
             if (GetKeyNameText(parameter, name, name.Capacity) > 0) return name.ToString();
             return "Tecla " + key.VirtualKey;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Point
+        {
+            public int X, Y;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -350,6 +410,10 @@ namespace MacroTeclas
         private static extern uint SendInput(uint count, Input[] inputs, int size);
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out Point point);
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(Point point);
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
         [DllImport("user32.dll")]

@@ -1,10 +1,10 @@
 # MacroTeclas
 
-Aplicativo Windows para executar sequências de teclas com atalhos de teclado ou pelos botões laterais do mouse.
+Aplicativo Windows para executar sequências de teclas e cliques do mouse, com atalhos de teclado ou pelos botões laterais do mouse.
 
 ## Usar
 
-1. Crie uma macro, dê um nome e adicione as teclas na ordem desejada.
+1. Crie uma macro, dê um nome e use **Adicionar tecla** ou **Adicionar clique** para montar a sequência. Os cliques acontecem na posição atual do ponteiro.
 2. Defina **Espera após (ms)** em cada linha. Marque **Repetir sequência** para rodar a sequência em ciclo.
 3. Clique em **Salvar**. Você pode associar um atalho antes ou depois de salvar. Clique em **Associar tecla**, pressione uma tecla ou um botão lateral e salve a associação. Use o atalho com a janela de destino em foco.
 
