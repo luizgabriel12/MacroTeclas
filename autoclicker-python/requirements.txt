@@ -1,0 +1,4 @@
+pynput
+ttkbootstrap
+pyinstaller
+Pillow
